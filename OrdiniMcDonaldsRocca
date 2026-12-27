@@ -1,0 +1,221 @@
+
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ordina Mc - Gruppo</title>
+  <style>
+    :root { --red:#DA291C; --gold:#FFC72C; --bg:#f7f5f0; --card:#fff; --text:#1e1e1e; --muted:#666; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+    .wrap { max-width:560px; margin:0 auto; padding:16px; }
+    header { background:var(--red); color:#fff; border-radius:14px; padding:16px; border-bottom:5px solid var(--gold); }
+    header h1 { margin:0; font-size:1.3rem; }
+    .card { background:var(--card); border-radius:14px; padding:14px; margin-top:12px; box-shadow:0 2px 10px rgba(0,0,0,.06); }
+    label { display:block; font-size:.85rem; font-weight:600; margin-bottom:4px; }
+    input, textarea { width:100%; border:1.5px solid #ddd; border-radius:10px; padding:10px; font:inherit; }
+    input.err, textarea.err { border-color:var(--red); }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+    button, a.btn { border:0; border-radius:10px; padding:11px 14px; font:600 .95rem/1 system-ui; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
+    .primary { background:var(--gold); color:#1a1a1a; flex:1; }
+    .wa { background:#16a34a; color:#fff; flex:1; }
+    .ghost { background:#eee; color:#222; }
+    .danger { background:#fee2e2; color:#991b1b; }
+    ul { list-style:none; padding:0; margin:0; display:grid; gap:8px; }
+    li { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; background:#fafafa; border:1px solid #ececec; border-radius:10px; padding:10px; }
+    .meta { font-size:.85rem; color:var(--muted); margin-top:8px; }
+    .toast { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:#18181b; color:#fff; padding:10px 14px; border-radius:10px; font-size:.9rem; opacity:0; pointer-events:none; transition:opacity .2s; }
+    .toast.show { opacity:1; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header><h1>Ordina Mc - Gruppo</h1></header>
+
+    <form id="order-form" class="card" novalidate>
+      <label for="name">Nome</label>
+      <input id="name" placeholder="Es. Marco" autocomplete="name" />
+      <div style="height:10px"></div>
+      <label for="items">Cosa vuoi ordinare?</label>
+      <textarea id="items" rows="3" placeholder="Es. Menu Big Mac grande, patatine, 6 nuggets"></textarea>
+      <div class="row">
+        <button id="submit-btn" class="primary" type="submit">Aggiungi ordine</button>
+        <button id="cancel-edit" class="ghost" type="button" hidden>Annulla</button>
+      </div>
+    </form>
+
+    <div class="card">
+      <div class="row" style="margin-top:0; justify-content:space-between; align-items:center;">
+        <strong id="counter">0 ordini</strong>
+        <button id="clear-btn" class="danger" type="button">Svuota tutto</button>
+      </div>
+      <div style="height:10px"></div>
+      <ul id="list"></ul>
+      <div class="row">
+        <button id="copy-btn" class="ghost" type="button">Copia riepilogo</button>
+        <a id="wa-btn" class="wa" href="https://wa.me/" target="_blank" rel="noopener noreferrer">Invia su WhatsApp</a>
+      </div>
+      <p class="meta">Nota: salvataggio locale sul browser del dispositivo (niente database condiviso tra telefoni).</p>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const STORAGE_KEY = 'ordinamac_orders_v1';
+    const WA_LIMIT = 1800;
+    let orders = loadOrders();
+    let editingId = null;
+
+    const form = document.getElementById('order-form');
+    const nameEl = document.getElementById('name');
+    const itemsEl = document.getElementById('items');
+    const submitBtn = document.getElementById('submit-btn');
+    const cancelEditBtn = document.getElementById('cancel-edit');
+    const listEl = document.getElementById('list');
+    const counterEl = document.getElementById('counter');
+    const copyBtn = document.getElementById('copy-btn');
+    const waBtn = document.getElementById('wa-btn');
+    const clearBtn = document.getElementById('clear-btn');
+
+    function loadOrders() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); }
+      catch { return []; }
+    }
+    function saveOrders() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(orders));
+    }
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => t.classList.remove('show'), 2400);
+    }
+    function buildSummary() {
+      if (!orders.length) return 'Ordine McDonald\'s (vuoto)';
+      const lines = orders.map(o => `- *${o.name}*: ${o.items}`);
+      return `Ordine McDonald's (${orders.length}):\n` + lines.join('\n');
+    }
+    function buildWhatsAppUrl(text) {
+      return `https://wa.me/?text=${encodeURIComponent(String(text || '').trim())}`;
+    }
+    async function copyText(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return ok;
+      }
+    }
+    function render() {
+      counterEl.textContent = `${orders.length} ${orders.length === 1 ? 'ordine' : 'ordini'}`;
+      listEl.innerHTML = '';
+      for (const o of orders) {
+        const li = document.createElement('li');
+        const left = document.createElement('div');
+        const strong = document.createElement('strong');
+        strong.textContent = o.name;
+        const p = document.createElement('div');
+        p.textContent = o.items;
+        left.append(strong, p);
+
+        const actions = document.createElement('div');
+        actions.className = 'row';
+        actions.style.marginTop = '0';
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'ghost';
+        edit.textContent = 'Modifica';
+        edit.onclick = () => {
+          editingId = o.id;
+          nameEl.value = o.name;
+          itemsEl.value = o.items;
+          submitBtn.textContent = 'Salva modifica';
+          cancelEditBtn.hidden = false;
+          nameEl.focus();
+        };
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'danger';
+        del.textContent = 'Elimina';
+        del.onclick = () => {
+          orders = orders.filter(x => x.id !== o.id);
+          if (editingId === o.id) resetForm();
+          saveOrders();
+          render();
+        };
+        actions.append(edit, del);
+        li.append(left, actions);
+        listEl.appendChild(li);
+      }
+      waBtn.href = buildWhatsAppUrl(buildSummary());
+    }
+    function resetForm() {
+      editingId = null;
+      form.reset();
+      submitBtn.textContent = 'Aggiungi ordine';
+      cancelEditBtn.hidden = true;
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = nameEl.value.trim();
+      const items = itemsEl.value.trim();
+      nameEl.classList.toggle('err', !name);
+      itemsEl.classList.toggle('err', !items);
+      if (!name || !items) {
+        showToast('Compila nome e ordinazione.');
+        return;
+      }
+      if (editingId) {
+        orders = orders.map(o => o.id === editingId ? { ...o, name, items } : o);
+        showToast('Ordine aggiornato.');
+      } else {
+        orders.push({ id: String(Date.now()) + Math.random().toString(36).slice(2, 6), name, items });
+        showToast('Ordine aggiunto.');
+      }
+      saveOrders();
+      resetForm();
+      render();
+    });
+
+    cancelEditBtn.addEventListener('click', resetForm);
+
+    copyBtn.addEventListener('click', async () => {
+      const ok = await copyText(buildSummary());
+      showToast(ok ? 'Riepilogo copiato.' : 'Copia non riuscita.');
+    });
+
+    waBtn.addEventListener('click', async (e) => {
+      const summary = buildSummary();
+      const inIframe = window.self !== window.top;
+      if (summary.length > WA_LIMIT || inIframe) {
+        e.preventDefault();
+        const ok = await copyText(summary);
+        showToast(ok ? 'Testo copiato: incollalo nel gruppo WhatsApp.' : 'Apri WhatsApp e incolla il testo.');
+      }
+    });
+
+    clearBtn.addEventListener('click', () => {
+      if (!orders.length) return;
+      if (!confirm('Vuoi svuotare tutti gli ordini?')) return;
+      orders = [];
+      resetForm();
+      saveOrders();
+      render();
+      showToast('Lista svuotata.');
+    });
+
+    render();
+  </script>
+</body>
+</html>
